@@ -1,4 +1,6 @@
-import { getStore } from '@netlify/blobs';
+import { eq } from 'drizzle-orm';
+import { getDb } from '../../db/index.mjs';
+import { crmStore } from '../../db/schema.mjs';
 
 export default async (req) => {
   const corsHeaders = {
@@ -12,24 +14,21 @@ export default async (req) => {
   }
 
   try {
-    const store = getStore('crm-data');
-
-    // Load all three data slices in parallel
-    const [contactsRaw, giftsRaw, pipelineRaw] = await Promise.all([
-      store.get('contacts', { type: 'json' }).catch(() => null),
-      store.get('gifts', { type: 'json' }).catch(() => null),
-      store.get('pipeline', { type: 'json' }).catch(() => null),
-    ]);
+    const db = getDb();
+    const rows = await db.select().from(crmStore).where(eq(crmStore.key, 'crm_main')).limit(1);
+    const data = rows[0]?.data || {};
 
     return new Response(JSON.stringify({
-      contacts: contactsRaw || [],
-      gifts: giftsRaw || {},
-      pipeline: pipelineRaw || [],
+      contacts: Array.isArray(data.contacts) ? data.contacts : [],
+      gifts: data.gifts || {},
+      sales: Array.isArray(data.sales) ? data.sales : [],
+      recruit: Array.isArray(data.recruit) ? data.recruit : [],
+      stages: data.stages || {},
     }), { status: 200, headers: corsHeaders });
 
   } catch (err) {
     console.error('Load error:', err);
-    return new Response(JSON.stringify({ error: err.message, contacts: [], gifts: {}, pipeline: [] }), {
+    return new Response(JSON.stringify({ error: err.message, contacts: [], gifts: {}, sales: [], recruit: [], stages: {} }), {
       status: 500,
       headers: corsHeaders,
     });

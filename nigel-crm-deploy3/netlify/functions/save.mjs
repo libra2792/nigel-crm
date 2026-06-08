@@ -1,4 +1,5 @@
-import { getStore } from '@netlify/blobs';
+import { getDb } from '../../db/index.mjs';
+import { crmStore } from '../../db/schema.mjs';
 
 export default async (req) => {
   const corsHeaders = {
@@ -17,23 +18,24 @@ export default async (req) => {
 
   try {
     const body = await req.json();
-    const store = getStore('crm-data');
+    const data = {
+      contacts: Array.isArray(body.contacts) ? body.contacts : [],
+      gifts: body.gifts && typeof body.gifts === 'object' ? body.gifts : {},
+      sales: Array.isArray(body.sales) ? body.sales : [],
+      recruit: Array.isArray(body.recruit) ? body.recruit : [],
+      stages: body.stages && typeof body.stages === 'object' ? body.stages : {},
+      savedAt: new Date().toISOString(),
+    };
 
-    // Save whichever slices were sent
-    const saves = [];
-    if (body.contacts !== undefined) {
-      saves.push(store.setJSON('contacts', body.contacts));
-    }
-    if (body.gifts !== undefined) {
-      saves.push(store.setJSON('gifts', body.gifts));
-    }
-    if (body.pipeline !== undefined) {
-      saves.push(store.setJSON('pipeline', body.pipeline));
-    }
+    const db = getDb();
+    await db.insert(crmStore)
+      .values({ key: 'crm_main', data })
+      .onConflictDoUpdate({
+        target: crmStore.key,
+        set: { data, updatedAt: new Date() },
+      });
 
-    await Promise.all(saves);
-
-    return new Response(JSON.stringify({ ok: true, saved: saves.length }), {
+    return new Response(JSON.stringify({ ok: true, saved: true }), {
       status: 200,
       headers: corsHeaders,
     });
