@@ -1,5 +1,4 @@
-import { getDb } from '../../db/index.mjs';
-import { crmStore } from '../../db/schema.mjs';
+import { getStore } from '@netlify/blobs';
 
 export default async (req) => {
   const corsHeaders = {
@@ -27,19 +26,13 @@ export default async (req) => {
       savedAt: new Date().toISOString(),
     };
 
-    const db = getDb();
-    await db.insert(crmStore)
-      .values({ key: 'crm_main', data })
-      .onConflictDoUpdate({
-        target: crmStore.key,
-        set: { data, updatedAt: new Date() },
-      });
+    const store = getStore('crm-data');
+    await store.setJSON('crm-main', data);
 
     return new Response(JSON.stringify({ ok: true, saved: true }), {
       status: 200,
       headers: corsHeaders,
     });
-
   } catch (err) {
     console.error('Save error:', err);
     return new Response(JSON.stringify({ error: err.message }), {

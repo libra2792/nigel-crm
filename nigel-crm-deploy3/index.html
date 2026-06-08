@@ -603,6 +603,7 @@ let giftEvents=[
 ];
 let bdayMsg='Happy birthday {firstName}! 🎉 Wishing you a wonderful day filled with joy. Hope this year brings you everything you deserve!';
 let bdayTab='bday', giftYear=new Date().getFullYear();
+let SUPA_URL='', SUPA_KEY='';
 
 // Fireflies
 const ffData={};
@@ -746,37 +747,43 @@ function loadLocal(){
 }
 
 var saveTimer=null;
-async function persistCloud(){
-  var body={contacts:getPayload(),gifts:{data:giftData,events:giftEvents,msg:bdayMsg},sales:salesPeople,recruit:recruitPeople,stages:{s:SALES_STAGES,r:RECRUIT_STAGES}};
-  var res=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(!res.ok)throw new Error(res.status);
-}
 async function saveState(){
   saveLocal();
+  if(!SUPA_URL||!SUPA_KEY){showSyncStatus('offline');return;}
   if(saveTimer)clearTimeout(saveTimer);
   showSyncStatus('saving');
   saveTimer=setTimeout(async()=>{
     try{
-      await persistCloud();
+      var h={'Content-Type':'application/json','apikey':SUPA_KEY,'Authorization':'Bearer '+SUPA_KEY,'Prefer':'resolution=merge-duplicates'};
+      var body={contacts:getPayload(),gifts:{data:giftData,events:giftEvents,msg:bdayMsg},sales:salesPeople,recruit:recruitPeople,stages:{s:SALES_STAGES,r:RECRUIT_STAGES}};
+      var res=await fetch(SUPA_URL+'/rest/v1/crm_store',{method:'POST',headers:h,body:JSON.stringify({key:'crm_main',data:body})});
+      if(!res.ok)throw new Error(res.status);
       showSyncStatus('saved'); setTimeout(()=>showSyncStatus('idle'),3000);
-    }catch(e){console.warn('Cloud save failed',e);showSyncStatus('error');setTimeout(()=>showSyncStatus('offline'),4000);}
+    }catch(e){console.warn('Supabase save failed',e);showSyncStatus('error');setTimeout(()=>showSyncStatus('offline'),4000);}
   },1500);
 }
 async function saveStateNow(){
   saveLocal();
+  if(!SUPA_URL||!SUPA_KEY){showSyncStatus('offline');return;}
   if(saveTimer){clearTimeout(saveTimer);saveTimer=null;}
   showSyncStatus('saving');
-  await persistCloud();
+  var h={'Content-Type':'application/json','apikey':SUPA_KEY,'Authorization':'Bearer '+SUPA_KEY,'Prefer':'resolution=merge-duplicates'};
+  var body={contacts:getPayload(),gifts:{data:giftData,events:giftEvents,msg:bdayMsg},sales:salesPeople,recruit:recruitPeople,stages:{s:SALES_STAGES,r:RECRUIT_STAGES}};
+  var res=await fetch(SUPA_URL+'/rest/v1/crm_store',{method:'POST',headers:h,body:JSON.stringify({key:'crm_main',data:body})});
+  if(!res.ok)throw new Error(res.status);
   showSyncStatus('saved'); setTimeout(()=>showSyncStatus('idle'),3000);
 }
 
 async function cloudLoad(){
   loadLocal(); repairTranscriptDates(); renderList();
+  if(!SUPA_URL||!SUPA_KEY){showSyncStatus('offline');return;}
   showSyncStatus('loading');
   try{
-    var res=await fetch('/api/load');
+    var res=await fetch(SUPA_URL+'/rest/v1/crm_store?key=eq.crm_main&select=data',{headers:{'apikey':SUPA_KEY,'Authorization':'Bearer '+SUPA_KEY}});
     if(!res.ok)throw new Error(res.status);
-    var d=await res.json();
+    var rows=await res.json();
+    if(!rows.length){showSyncStatus('idle');return;}
+    var d=rows[0].data;
     if(d.contacts){d.contacts.forEach(sc=>{if(!sc.name)return;var c=contacts.find(x=>x.id===sc.id);if(c)mergeIn(c,sc);else contacts.push(Object.assign({},sc,{_i:contacts.length}));});}
     if(d.gifts){if(d.gifts.data)Object.assign(giftData,d.gifts.data);if(d.gifts.events&&d.gifts.events.length)giftEvents=d.gifts.events;if(d.gifts.msg)bdayMsg=d.gifts.msg;}
     // Stages must be applied before pipeline people for the same reason as loadLocal.
@@ -787,14 +794,40 @@ async function cloudLoad(){
     saveLocal(); showSyncStatus('idle'); renderList();
     if(activeView==='pipeline')renderPipeline();
     if(activeView==='recruitment')renderRecruitment();
-  }catch(e){console.warn('Cloud load failed',e);showSyncStatus('offline');}
+  }catch(e){console.warn('Supabase load failed',e);showSyncStatus('offline');}
 }
 
-// Sync status
+// Supabase config
 function openSupaConfig(){
-  openModal('<div class="m-hd"><div><div class="m-name">Cloud Sync</div><div class="m-meta">Portfolio and CRM data save to this Netlify site</div></div><button class="m-close" onclick="closeModal()">✕</button></div>'
-  +'<div style="background:var(--green-bg);border:1px solid var(--green-bd);border-radius:8px;padding:10px 13px;font-size:12px;color:var(--green);margin-bottom:12px;line-height:1.6;">Data is saved through the app automatically. Use Force Sync to reload the latest saved data from the database.</div>'
-  +'<div class="m-actions"><button class="btn primary" onclick="cloudLoad();closeModal();toast(\'Syncing…\')">Force Sync</button><button class="btn" onclick="closeModal()">Close</button></div>');
+  var su=localStorage.getItem('supa_url')||'', sk=localStorage.getItem('supa_key')||'';
+  var ok=!!(su&&sk);
+  var sql='create table crm_store (\n  key  text primary key,\n  data jsonb not null\n);\nalter table crm_store enable row level security;\ncreate policy "allow all" on crm_store\n  for all using (true) with check (true);';
+  openModal('<div class="m-hd"><div><div class="m-name">⚡ Cross-Device Sync</div><div class="m-meta">Powered by Supabase — free tier works perfectly</div></div><button class="m-close" onclick="closeModal()">✕</button></div>'
+  +(ok?'<div style="background:var(--green-bg);border:1px solid var(--green-bd);border-radius:8px;padding:9px 13px;font-size:12px;color:var(--green);margin-bottom:12px;">✓ Supabase connected. Data syncs across all devices.</div>':'<div style="background:var(--blue-bg);border:1px solid var(--blue-bd);border-radius:8px;padding:9px 13px;font-size:12px;color:var(--blue);margin-bottom:12px;line-height:1.6;">Connect once to sync across phone, tablet, and computer.</div>')
+  +'<div style="background:var(--paper2);border:1px solid var(--b1);border-radius:10px;padding:13px 15px;margin-bottom:12px;font-size:12px;color:var(--t2);line-height:1.8;">'
+  +'<strong style="color:var(--t1);">1.</strong> <a href="https://supabase.com" target="_blank" style="color:var(--blue);">supabase.com</a> → New project (free)<br>'
+  +'<strong style="color:var(--t1);">2.</strong> SQL Editor → run this:<br>'
+  +'<div style="background:var(--bg);border:1px solid var(--b1);border-radius:7px;padding:9px 11px;font-family:monospace;font-size:11px;white-space:pre;overflow-x:auto;margin:5px 0;">'+esc(sql)+'</div>'
+  +'<button onclick="navigator.clipboard.writeText('+JSON.stringify(sql)+').then(()=>toast(\'SQL copied\'))" class="btn sm" style="margin-bottom:5px;">Copy SQL</button><br>'
+  +'<strong style="color:var(--t1);">3.</strong> Settings → API → copy <strong>Project URL</strong> + <strong>anon public</strong> key'
+  +'</div>'
+  +'<div class="m-grid">'
+  +'<div class="mf" style="grid-column:1/-1"><div class="mf-l">Supabase Project URL</div><input class="mf-v" id="su-url" value="'+esc(su)+'" placeholder="https://xxxx.supabase.co"></div>'
+  +'<div class="mf" style="grid-column:1/-1"><div class="mf-l">Anon Public Key</div><input class="mf-v" id="su-key" value="'+esc(sk)+'" placeholder="eyJhbGci…" type="password"></div>'
+  +'</div>'
+  +'<div class="m-actions">'
+  +'<button class="btn primary" onclick="saveSupaCreds()">Save &amp; Connect</button>'
+  +(ok?'<button class="btn" onclick="cloudLoad();closeModal();toast(\'Syncing…\')">Force Sync</button>':'')
+  +(ok?'<button class="btn" style="color:var(--red);border-color:var(--red-bd);" onclick="localStorage.removeItem(\'supa_url\');localStorage.removeItem(\'supa_key\');SUPA_URL=\'\';SUPA_KEY=\'\';closeModal();showSyncStatus(\'offline\');toast(\'Disconnected\')">Disconnect</button>':'')
+  +'<button class="btn" onclick="closeModal()">Cancel</button></div>');
+}
+function saveSupaCreds(){
+  var u=(document.getElementById('su-url')||{value:''}).value.trim().replace(/\/$/,'');
+  var k=(document.getElementById('su-key')||{value:''}).value.trim();
+  if(!u||!k){toast('Enter both fields');return;}
+  SUPA_URL=u; SUPA_KEY=k;
+  localStorage.setItem('supa_url',u); localStorage.setItem('supa_key',k);
+  closeModal(); toast('Connected — syncing…'); cloudLoad();
 }
 
 // ═══════════════════════════════════════════════════════
@@ -2349,6 +2382,7 @@ try{
   var sn=localStorage.getItem('ff_self_name');if(sn&&document.getElementById('ff-self-name'))document.getElementById('ff-self-name').value=sn;
   var se=localStorage.getItem('ff_self_email');if(se&&document.getElementById('ff-self-email'))document.getElementById('ff-self-email').value=se;
 }catch(e){}
+try{SUPA_URL=localStorage.getItem('supa_url')||'';SUPA_KEY=localStorage.getItem('supa_key')||'';}catch(e){}
 
 document.getElementById('count-hint').textContent=contacts.length+' contacts loaded';
 restoreFilterState();
